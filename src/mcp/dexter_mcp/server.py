@@ -28,6 +28,7 @@ from dexter_mcp.config import (
     INSTRUCTIONS,
     INTEL_DONE,
     INTEL_UNAVAILABLE,
+    LOCAL_SERVER_NOTICES,
     LOG_RETENTION_S,
     NO_FORMS,
     SERVER_NAME,
@@ -49,6 +50,7 @@ from dexter_mcp.tools import (
 )
 from dexter_mcp.waitlist import JoinWaitlist, Usage, join_waitlist, offer_waitlist
 from dexter_setup.flow import Configuration, Selection, Source, commit
+from dexter_setup.local_server import ServerStart
 from dexter_setup.settings import INTEL_GPU, SavedSetup
 from mcp import types
 from vla_client.session import Refused, probe_server
@@ -106,6 +108,7 @@ class App:
         self.local_start_s = local_start_s
         self.hosted = False
         self.local: LocalRuntime | None = None
+        self.local_notice: str | None = None
         self.adapter = None
         self.holder: SessionHolder | None = None
         self.tools: SessionTools | None = None
@@ -131,6 +134,7 @@ class App:
             if factory is None:
                 raise ValueError(THIS_MAC_UNSUPPORTED)
             self.local = factory()
+        self.local_notice = None
         self.hosted = address.hosted
         self.holder = None
         self.tools = None
@@ -183,6 +187,15 @@ class App:
     def configured(self) -> bool:
         return self.configuration.address is not None
 
+    async def ensure_local_server(self, local: LocalRuntime) -> None:
+        if self.local_start_lock.locked():
+            raise Refused("Dexter-1 is already starting on this computer. Wait before retrying act.")
+        async with self.local_start_lock:
+            start = await anyio.to_thread.run_sync(local.ensure_running, self.local_start_s, log_local_wait)
+            self.local_notice = LOCAL_SERVER_NOTICES.get(start, self.local_notice)
+            if start is ServerStart.STARTED and local.device_label:
+                self.local_notice = f"{self.local_notice} Dexter-1 is running on {local.device_label}."
+
     async def call_tool(
         self, name: str, arguments: dict, ask: Ask | None
     ) -> list[types.ContentBlock] | types.CallToolResult:
@@ -199,13 +212,7 @@ class App:
                 done = None if self.configured() else await self.set_up(ask)
         tools = self.session_tools()
         if name == "act" and self.local is not None and not tools.held():
-            if self.local_start_lock.locked():
-                raise Refused("Dexter-1 is already starting on this computer. Wait before retrying act.")
-            async with self.local_start_lock:
-                gpu = await anyio.to_thread.run_sync(self.local.ensure_running, self.local_start_s, log_local_wait)
-                if gpu:
-                    message = f"Dexter-1 is running on {gpu}."
-                    done = f"{done} {message}" if done else message
+            await self.ensure_local_server(self.local)
         self.ask = ask
         deliberate_close = name == "close" and tools.held() and tools.ended_text() is None
         try:
@@ -215,7 +222,10 @@ class App:
             raise Refused(self.system.refusal_text(error, app)) from error
         if deliberate_close and ask is not None:
             result = [*result, *await self.offer_waitlist(ask)]
-        return result if done is None else [text_block(done), *result]
+        notice = None
+        if name == "act":
+            notice, self.local_notice = self.local_notice, None
+        return [*(text_block(text) for text in (done, notice) if text is not None), *result]
 
     async def offer_waitlist(self, ask: Ask) -> list[types.ContentBlock]:
         if self.hosted or await anyio.to_thread.run_sync(self.usage.waitlist_settled):

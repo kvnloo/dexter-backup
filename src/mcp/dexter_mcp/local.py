@@ -13,6 +13,7 @@ from dexter_setup.local_server import (
     LocalServer,
     LocalServerError,
     LocalServerHooks,
+    ServerStart,
     server_command,
     server_source,
 )
@@ -21,14 +22,19 @@ log = logging.getLogger(__name__)
 
 
 class LocalRuntime(Protocol):
+    @property
+    def device_label(self) -> str | None: ...
+
     def describe(self) -> str | None: ...
 
-    def ensure_running(self, within_s: float, on_wait: Callable[[float], None]) -> str | None: ...
+    def ensure_running(self, within_s: float, on_wait: Callable[[float], None]) -> ServerStart: ...
 
     def close(self) -> None: ...
 
 
 class SourceRuntime:
+    device_label = None
+
     def __init__(self, hooks: LocalServerHooks, source: str | None, logs: Path) -> None:
         self.hooks = hooks
         self.source = source
@@ -38,11 +44,11 @@ class SourceRuntime:
     def describe(self) -> str | None:
         return None
 
-    def ensure_running(self, within_s: float, on_wait: Callable[[float], None]) -> None:
+    def ensure_running(self, within_s: float, on_wait: Callable[[float], None]) -> ServerStart:
         if self.server is None:
             source = self.source or server_source(importlib.metadata.version(DISTRIBUTION))
             self.server = LocalServer(self.hooks, server_command(source, self.hooks.device()), self.logs)
-        self.server.ensure_running(within_s, on_wait)
+        return self.server.ensure_running(within_s, on_wait)
 
     def close(self) -> None:
         if self.server is not None:
@@ -78,7 +84,11 @@ class InstalledRuntime:
         except httpx.HTTPError as error:
             return f"The size of the download could not be checked: {error}"
 
-    def ensure_running(self, within_s: float, on_wait: Callable[[float], None]) -> str | None:
+    @property
+    def device_label(self) -> str | None:
+        return self.server.device_label if self.server is not None else None
+
+    def ensure_running(self, within_s: float, on_wait: Callable[[float], None]) -> ServerStart:
         if self.server is None:
             installer = self.installer_for_this_computer()
             installed = installer.install(log.info, self.cancel)

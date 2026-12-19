@@ -4,6 +4,7 @@ import tempfile
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
+from enum import Enum
 from pathlib import Path
 from typing import BinaryIO, Protocol, runtime_checkable
 
@@ -17,11 +18,18 @@ SERVER_PYTHON = "3.13"
 UV_VARIABLE = "UV"
 LOCAL_HOST = "127.0.0.1"
 LOCAL_PORT = 8765
+LOCAL_IDLE_STOP_MIN = 15
 LOCAL_SERVER_POLL_S = 2.0
 
 
 class LocalServerError(Exception):
     pass
+
+
+class ServerStart(Enum):
+    STARTED = "started"
+    REUSED = "reused"
+    ALREADY_OURS = "already ours"
 
 
 @runtime_checkable
@@ -60,6 +68,8 @@ def server_command(source: str, device: str) -> list[str]:
         str(LOCAL_PORT),
         "--device",
         device,
+        "--idle-stop-min",
+        str(LOCAL_IDLE_STOP_MIN),
     ]
 
 
@@ -86,34 +96,39 @@ class LocalServer:
         self.poll_s = poll_s
         self.process: subprocess.Popen[bytes] | None = None
         self.log_path: Path | None = None
+        self.device_label: str | None = None
 
-    def ensure_running(self, within_s: float, on_wait: Callable[[float], None]) -> str | None:
+    def ensure_running(self, within_s: float, on_wait: Callable[[float], None]) -> ServerStart:
         device = self.hooks.device()
-        stopped = self.process is None or self.process.poll() is not None
-        if self.process is None or (device == INTEL_GPU and stopped):
-            probe = self.probe(self.url, None)
-            if device == INTEL_GPU and probe.outcome is not ProbeOutcome.NONE:
-                raise LocalServerError(
-                    f"Another server is already running at {self.url}. Close it to start Intel Arc "
-                    "or select your own server in setup."
-                )
-            if probe.found:
-                return None
-        if stopped and device == INTEL_GPU:
+        probe = self.probe(self.url, None)
+        if probe.found and self.owns_running_process():
+            return ServerStart.ALREADY_OURS
+        if device == INTEL_GPU and probe.outcome is not ProbeOutcome.NONE:
+            raise LocalServerError(
+                f"Another server is already running at {self.url}. Close it to start Intel Arc "
+                "or select your own server in setup."
+            )
+        if probe.found:
+            return ServerStart.REUSED
+        self.close()
+        if device == INTEL_GPU:
             # Only the server knows which XPU PyTorch selected for this launch.
             with tempfile.TemporaryDirectory() as folder:
                 report = Path(folder) / "device.txt"
                 self.start("--device-report", str(report))
                 self.wait_ready(within_s, on_wait)
                 try:
-                    return report.read_text(encoding="utf-8")
+                    self.device_label = report.read_text(encoding="utf-8")
                 except OSError as error:
                     self.close()
                     raise LocalServerError("The local server did not report its Intel GPU.") from error
-        if stopped:
+        else:
             self.start()
-        self.wait_ready(within_s, on_wait)
-        return None
+            self.wait_ready(within_s, on_wait)
+        return ServerStart.STARTED
+
+    def owns_running_process(self) -> bool:
+        return self.process is not None and self.process.poll() is None
 
     def start(self, *options: str) -> None:
         self.logs.mkdir(parents=True, exist_ok=True)
@@ -147,6 +162,5 @@ class LocalServer:
             time.sleep(self.poll_s)
 
     def close(self) -> None:
-        if self.process is None or self.process.poll() is not None:
-            return
-        self.hooks.stop(self.process)
+        if self.owns_running_process():
+            self.hooks.stop(self.process)

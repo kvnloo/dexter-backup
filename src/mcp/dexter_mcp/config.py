@@ -1,5 +1,8 @@
 import sys
 
+from dexter_setup.local_server import LOCAL_IDLE_STOP_MIN, ServerStart
+from dexter_setup.settings import DEFAULT_OWN_URL
+
 SERVER_NAME = "dexter"
 INTEL_CHOICE = "This PC (Intel Arc, experimental)"
 INTEL_DONE = (
@@ -24,6 +27,15 @@ THIS_MAC_DONE = (
     "Dexter-1 is set up to run on this Mac. The first act installs the server and downloads the model, about 6 GB. "
     "That can take several minutes. Later starts take seconds."
 )
+LOCAL_SERVER_NOTICES = {
+    ServerStart.STARTED: (
+        f"Started a Dexter-1 server on this computer. It stops after {LOCAL_IDLE_STOP_MIN} minutes without use."
+    ),
+    ServerStart.REUSED: (
+        f"Using a Dexter-1 server that was already running at {DEFAULT_OWN_URL}. "
+        "This MCP did not start it and will not stop it."
+    ),
+}
 LOGGER_NAMES = (
     "dexter_client",
     "dexter_adapter_mac",

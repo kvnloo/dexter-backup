@@ -8,6 +8,7 @@ from dexter_mcp.config import INTEL_CHOICE, THIS_MAC_CHOICE
 from dexter_mcp.server import App
 from dexter_mcp.setup import SetupFlow
 from dexter_setup.flow import InvalidInput, commit, load_configuration, own_address, this_computer_address
+from dexter_setup.local_server import ServerStart
 from dexter_setup.settings import DEFAULT_OWN_URL, INTEL_GPU, SavedSetup, Settings
 
 
@@ -84,12 +85,18 @@ async def test_first_act_reports_the_actual_device(tmp_path, saved):
     commit(saved, read(saved), this_computer_address(INTEL_GPU))
     gpu = "Intel(R) Arc(TM) B580 Graphics (xpu:1)"
     intel = Mock()
-    intel.return_value.ensure_running.side_effect = [gpu, None]
+    intel.return_value.device_label = gpu
+    intel.return_value.ensure_running.side_effect = [ServerStart.STARTED, ServerStart.ALREADY_OURS, ServerStart.STARTED]
     system = System(Mock(), Mock(), Mock(), Mock(), Mock(), None, intel)
     app = App(system, tmp_path, tmp_path, read(saved), saved)
     app.tools = Mock(call=AsyncMock(return_value=[]))
     app.tools.held.return_value = False
     first = await app.call_tool("act", {}, None)
     assert gpu in first[0].text
+    assert "15 minutes without use" in first[0].text
     assert await app.call_tool("act", {}, None) == []
+    intel.return_value.device_label = "Intel Arc A770 (xpu:0)"
+    restarted = await app.call_tool("act", {}, None)
+    assert "Intel Arc A770 (xpu:0)" in restarted[0].text
+    assert gpu not in restarted[0].text
     system.local.assert_not_called()

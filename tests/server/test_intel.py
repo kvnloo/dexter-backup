@@ -67,11 +67,12 @@ def test_report_follows_the_actual_server_binding(tmp_path, monkeypatch, bound):
         [
             "serve", "--host", "localhost", "--port", "8765", "--device", "intel-arc",
             "--settings", str(SETTINGS_FIXTURE), "--device-report", str(report),
+            "--idle-stop-min", "0.5",
         ],
     )
     assert result.exit_code == 0, result.output
     loaded.assert_called_once_with(tmp_path, "xpu:1")
-    session.assert_called_once_with(loaded.return_value, load_model_settings(SETTINGS_FIXTURE), None)
+    session.assert_called_once_with(loaded.return_value, load_model_settings(SETTINGS_FIXTURE), None, 30.0)
     if bound:
         assert report.read_text(encoding="utf-8") == label
     else:

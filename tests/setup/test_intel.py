@@ -8,7 +8,7 @@ import pytest
 
 from dexter_setup import install, windows
 from dexter_setup.install import InstallCancelled, Installer, InstallError, Layout
-from dexter_setup.local_server import LocalServer, LocalServerError
+from dexter_setup.local_server import LocalServer, LocalServerError, ServerStart
 from dexter_setup.settings import INTEL_GPU
 from vla_client.session import ProbeOutcome, ProbeResult
 
@@ -215,12 +215,18 @@ def test_server_must_report_the_selected_gpu_on_start(tmp_path, make_hooks, prob
         return start(command, log)
 
     hooks.spawn = spawn
-    probe = probes(ProbeOutcome.NONE, ProbeOutcome.FOUND)
+    probe = probes(ProbeOutcome.NONE, ProbeOutcome.FOUND, ProbeOutcome.FOUND, ProbeOutcome.NONE, ProbeOutcome.FOUND)
     server = LocalServer(hooks, ["server"], tmp_path, probe=probe)
     if report:
-        assert server.ensure_running(1, Mock()) == label
-        assert server.ensure_running(1, Mock()) is None
+        assert server.ensure_running(1, Mock()) is ServerStart.STARTED
+        assert server.device_label == label
+        assert server.ensure_running(1, Mock()) is ServerStart.ALREADY_OURS
         assert len(hooks.spawned) == 1
+        server.process.exit(0)
+        label = "Intel Arc A770 (xpu:0)"
+        assert server.ensure_running(1, Mock()) is ServerStart.STARTED
+        assert server.device_label == label
+        assert len(hooks.spawned) == 2
     else:
         with pytest.raises(LocalServerError, match="did not report"):
             server.ensure_running(1, Mock())
